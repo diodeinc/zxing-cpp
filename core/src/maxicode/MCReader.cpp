@@ -12,6 +12,8 @@
 #include "DetectorResult.h"
 #include "MCBitMatrixParser.h"
 #include "MCDecoder.h"
+#include "MCDetector.h"
+#include "ReaderOptions.h"
 #include "BarcodeData.h"
 
 namespace ZXing::MaxiCode {
@@ -43,23 +45,27 @@ static DetectorResult ExtractPureBits(const BitMatrix& image)
 	return {std::move(bits), Rectangle<PointI>(left, top, width, height)};
 }
 
-BarcodesData Reader::read(const BinaryBitmap& image, [[maybe_unused]] int maxSymbols) const
+BarcodesData Reader::read(const BinaryBitmap& image, int maxSymbols) const
 {
 	auto binImg = image.getBitMatrix();
 	if (binImg == nullptr)
 		return {};
 
-	//TODO: this only works with effectively 'pure' barcodes. Needs proper detector.
-	auto detRes = ExtractPureBits(*binImg);
-	if (!detRes.isValid())
-		return {};
+	std::vector<DetectorResult> detRess;
+	if (_opts.isPure()) {
+		if (auto detRes = ExtractPureBits(*binImg); detRes.isValid())
+			detRess.push_back(std::move(detRes));
+	} else {
+		detRess = Detect(*binImg, _opts.tryHarder(), maxSymbols);
+	}
 
-	DecoderResult decRes = Decode(detRes.bits());
-	// TODO: before we can meaningfully return a ChecksumError result, we need to check the center for the presence of the finder pattern
-	if (!decRes.isValid())
-		return {};
-
-	return ToVector(MatrixBarcode(std::move(decRes), std::move(detRes), BarcodeFormat::MaxiCode));
+	BarcodesData res;
+	for (auto&& detRes : detRess) {
+		DecoderResult decRes = Decode(detRes.bits());
+		if (decRes.isValid())
+			res.emplace_back(MatrixBarcode(std::move(decRes), std::move(detRes), BarcodeFormat::MaxiCode));
+	}
+	return res;
 }
 
 } // namespace ZXing::MaxiCode
